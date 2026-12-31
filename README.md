@@ -9,7 +9,7 @@ npm install
 npm run dev
 ```
 
-Buka `http://localhost:5173`, klik **Aktifkan Kamera**. Slider dipakai untuk uji manual bila kamera belum aktif.
+Buka `http://localhost:5173`, klik **Aktifkan Kamera**. Duduk tegak menghadap kamera selama ~1 detik pertama saat kalibrasi pose netral; setelah itu rig mengikuti gerak relatif terhadap pose tersebut. Slider dipakai untuk uji manual bila kamera belum aktif.
 
 ## Deploy ke Vercel
 
