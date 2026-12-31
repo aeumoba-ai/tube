@@ -68,29 +68,12 @@ function feather(img, px) {
 }
 
 // The head cutout carries beige collar corners that peek out when the head turns.
-function fadeNeckCorners(img) {
-  const c = document.createElement('canvas');
-  c.width = img.width; c.height = img.height;
-  const g = c.getContext('2d');
-  g.drawImage(img, 0, 0);
-  g.globalCompositeOperation = 'destination-in';
-  const grad = g.createLinearGradient(0, img.height * 0.72, 0, img.height * 0.92);
-  grad.addColorStop(0, 'rgba(0,0,0,1)');
-  grad.addColorStop(1, 'rgba(0,0,0,0)');
-  g.fillStyle = grad;
-  g.fillRect(0, 0, img.width, img.height);
-  return c;
-}
-
 let layout, images;
 try {
   layout = await (await fetch('./layout.json')).json();
   images = Object.fromEntries(await Promise.all(
-    layout.order.filter((k) => k !== '01_kepala_dan_rambut/leher_dan_dagu.png').map(async (k) => [
-      k, await loadImage('./parts/' + k.split('/').pop()).then((img) => {
-        const soft = feather(img, k === '04_badan_dan_aksesoris/badan_jas_pink_kemeja.png' ? 1.5 : 2.5);
-        return k === '01_kepala_dan_rambut/kepala_wajah_dasar.png' ? fadeNeckCorners(soft) : soft;
-      })
+    layout.order.map(async (k) => [
+      k, await loadImage('./parts/' + k.split('/').pop()).then((img) => feather(img, k === '04_badan_dan_aksesoris/badan_jas_pink_kemeja.png' ? 1.5 : 2.5))
     ])
   ));
 } catch (err) {
