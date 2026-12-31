@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Ponytail VTuber Rig</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #1a1a1f; }
+    body.obs { background: transparent; }
+    #stage { display: block; width: 100vw; height: 100vh; }
+    #cam { position: fixed; width: 2px; height: 2px; opacity: 0; pointer-events: none; }
+    #hud {
+      position: fixed; top: 12px; left: 12px; width: 268px; max-height: calc(100vh - 24px);
+      overflow: auto; padding: 12px 14px; border-radius: 10px;
+      background: rgba(20,20,26,.88); color: #f3eef0; font: 12px/1.4 system-ui, sans-serif;
+      border: 1px solid rgba(255,255,255,.12); backdrop-filter: blur(8px);
+    }
+    body.obs #hud { display: none; }
+    h1 { margin: 0 0 8px; font-size: 14px; }
+    #status { margin: 8px 0; color: #f4a7c2; min-height: 18px; }
+    button {
+      background: #e05a9c; border: 0; color: #fff; padding: 7px 12px;
+      border-radius: 6px; font: inherit; cursor: pointer;
+    }
+    button:disabled { opacity: .5; cursor: default; }
+    label.row { display: grid; grid-template-columns: 82px 1fr 34px; gap: 6px; align-items: center; margin: 4px 0; }
+    input[type=range] { width: 100%; }
+    .hint { color: #aaa; font-size: 11px; margin-top: 8px; }
+    code { color: #f4a7c2; }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <video id="cam" playsinline muted autoplay></video>
+  <div id="hud">
+    <h1>Ponytail VTuber Rig</h1>
+    <button id="start">Aktifkan Kamera</button>
+    <div id="status">Memuat aset…</div>
+    <div id="sliders"></div>
+    <div class="hint">OBS Browser Source: <code>?obs=1</code><br />Balik cermin: <code>?mirror=0</code><br />Tombol <code>H</code> sembunyikan panel.</div>
+  </div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

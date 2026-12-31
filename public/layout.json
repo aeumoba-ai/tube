@@ -1,0 +1,113 @@
+{
+  "size": 1024,
+  "pivot": [
+    520,
+    700
+  ],
+  "parts": {
+    "04_badan_dan_aksesoris/pita_pink_besar.png": {
+      "scale": 1.94,
+      "x": 67,
+      "y": -7
+    },
+    "01_kepala_dan_rambut/leher_dan_dagu.png": {
+      "scale": 0.9,
+      "x": 501.5,
+      "y": 636.5
+    },
+    "03_hidung_mulut_telinga/telinga_kanan_foto.png": {
+      "scale": 0.86,
+      "x": 683.1,
+      "y": 579.1
+    },
+    "01_kepala_dan_rambut/kepala_wajah_dasar.png": {
+      "scale": 1.33,
+      "x": 363,
+      "y": 377
+    },
+    "03_hidung_mulut_telinga/mulut_terbuka.png": {
+      "scale": 0.9,
+      "x": 431,
+      "y": 728
+    },
+    "03_hidung_mulut_telinga/bibir_tertutup.png": {
+      "scale": 1.07,
+      "x": 427.9,
+      "y": 724.0
+    },
+    "03_hidung_mulut_telinga/kumis.png": {
+      "scale": 1.04,
+      "x": 404.4,
+      "y": 716.4
+    },
+    "02_mata_dan_alis/mata_utuh_kiri.png": {
+      "scale": 1.07,
+      "x": 381.9,
+      "y": 562.0
+    },
+    "02_mata_dan_alis/mata_utuh_kanan.png": {
+      "scale": 1.07,
+      "x": 526.0,
+      "y": 560.0
+    },
+    "02_mata_dan_alis/mata_terpejam_kiri.png": {
+      "scale": 0.48,
+      "x": 389.7,
+      "y": 575.2
+    },
+    "02_mata_dan_alis/mata_terpejam_kanan.png": {
+      "scale": 0.5,
+      "x": 535,
+      "y": 573
+    },
+    "03_hidung_mulut_telinga/hidung.png": {
+      "scale": 0.74,
+      "x": 452.9,
+      "y": 608.9
+    },
+    "02_mata_dan_alis/alis_kiri.png": {
+      "scale": 1.04,
+      "x": 374.4,
+      "y": 518.4
+    },
+    "02_mata_dan_alis/alis_kanan.png": {
+      "scale": 0.95,
+      "x": 513.8,
+      "y": 515.8
+    },
+    "01_kepala_dan_rambut/wig_rambut_putih.png": {
+      "scale": 1.226,
+      "x": 309,
+      "y": 317
+    },
+    "04_badan_dan_aksesoris/ikatan_tengah_pita.png": {
+      "scale": 0.86,
+      "x": 469,
+      "y": 231
+    },
+    "04_badan_dan_aksesoris/badan_jas_pink_kemeja.png": {
+      "scale": 1.13,
+      "x": 345.1,
+      "y": 713.0
+    }
+  },
+  "order": [
+    "04_badan_dan_aksesoris/pita_pink_besar.png",
+    "01_kepala_dan_rambut/leher_dan_dagu.png",
+    "03_hidung_mulut_telinga/telinga_kanan_foto.png",
+    "01_kepala_dan_rambut/kepala_wajah_dasar.png",
+    "03_hidung_mulut_telinga/mulut_terbuka.png",
+    "03_hidung_mulut_telinga/bibir_tertutup.png",
+    "03_hidung_mulut_telinga/kumis.png",
+    "02_mata_dan_alis/mata_utuh_kiri.png",
+    "02_mata_dan_alis/mata_utuh_kanan.png",
+    "02_mata_dan_alis/mata_terpejam_kiri.png",
+    "02_mata_dan_alis/mata_terpejam_kanan.png",
+    "03_hidung_mulut_telinga/hidung.png",
+    "02_mata_dan_alis/alis_kiri.png",
+    "02_mata_dan_alis/alis_kanan.png",
+    "01_kepala_dan_rambut/wig_rambut_putih.png",
+    "04_badan_dan_aksesoris/ikatan_tengah_pita.png",
+    "04_badan_dan_aksesoris/badan_jas_pink_kemeja.png"
+  ]
+}
