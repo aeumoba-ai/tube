@@ -16,6 +16,27 @@ const status = (t) => { statusEl.textContent = t; };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const smoothstep = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 const follow = (cur, goal, tau, dt) => cur + (goal - cur) * (1 - Math.exp(-dt / tau));
+const softClamp = (v, lim) => lim * Math.tanh(v / lim); // saturating curve: no hard snap at range edges
+const dead = (v, e) => (Math.abs(v) < e ? 0 : v); // deadband: kills idle micro-drift
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const med3 = (buf, v) => { buf.push(v); if (buf.length > 3) buf.shift(); return [...buf].sort((a, b) => a - b)[buf.length >> 1]; };
+
+// One-Euro filter (Casiez 2012): adaptive low-pass. Heavy averaging at rest (rock
+// steady), rising cutoff during fast motion (no lag). The standard for rig tracking.
+class OneEuro {
+  constructor(minCutoff, beta = 0, dCutoff = 1) { this.fc = minCutoff; this.beta = beta; this.dfc = dCutoff; this.prev = null; this.prevT = 0; this.dx = 0; }
+  static alpha(cutoff, dt) { return 1 / (1 + 1 / (2 * Math.PI * cutoff * dt)); }
+  filter(x, t) {
+    if (this.prev === null) { this.prev = x; this.prevT = t; return x; }
+    const dt = clamp(t - this.prevT, 1e-3, 0.1);
+    const dx = (x - this.prev) / dt;
+    this.dx += (dx - this.dx) * OneEuro.alpha(this.dfc, dt);
+    const a = OneEuro.alpha(this.fc + this.beta * Math.abs(this.dx), dt);
+    const y = a * x + (1 - a) * this.prev;
+    this.prev = y; this.prevT = t;
+    return y;
+  }
+}
 
 const controls = { tx: 0, ty: 0, yaw: 0, pitch: 0, roll: 0, gazeX: 0, gazeY: 0, blink: 0, mouth: 0 };
 const target = { ...controls };
@@ -93,70 +114,148 @@ async function initTracker() {
   catch { landmarker = await FaceLandmarker.createFromOptions(vision, { ...opts, baseOptions: { ...baseOptions, delegate: 'CPU' } }); }
 }
 
+// ---- Stage 1: feature extraction ------------------------------------------------
+// Multi-landmark, translation-invariant ratios so head position, rotation and
+// expression are decoupled: everything is normalized by face size and measured
+// relative to rigid facial structure, never in absolute screen coordinates.
+const LM = { forehead: 10, nose: 1, chin: 152, earL: 234, earR: 454, eyeOutL: 33, eyeInL: 133, eyeOutR: 263, eyeInR: 362, lidUpL: 159, lidDnL: 145, lidUpR: 386, lidDnR: 374, mouthUp: 13, mouthDn: 14 };
 function faceFeatures(lm) {
-  const pt = (i) => lm[Math.min(i, lm.length - 1)];
-  const avg = (i) => {
-    let x = 0, y = 0, n = 0;
-    for (let j = i; j < Math.min(i + 5, lm.length); j++) { x += lm[j].x; y += lm[j].y; n++; }
-    return { x: x / n, y: y / n };
+  if (!lm || lm.length < 468) return null; // partial landmarks: hold instead of guessing
+  const p = {};
+  for (const [k, i] of Object.entries(LM)) { if (!lm[i]) return null; p[k] = lm[i]; }
+  const avgIris = (i) => { let x = 0, y = 0; for (let j = i; j < i + 4; j++) { x += lm[j].x; y += lm[j].y; } return { x: x / 4, y: y / 4 }; };
+  const eyeY = (p.eyeOutL.y + p.eyeOutR.y) / 2;
+  const faceW = Math.max(0.001, 0.5 * (dist(p.earL, p.earR) + dist(p.eyeOutL, p.eyeOutR) * 1.45));
+  const faceH = Math.max(0.001, dist(p.forehead, p.chin));
+  // Rigid center: forehead + chin + ear midpoint. The nose is excluded on purpose —
+  // it swings with yaw, which would fake translation.
+  const center = {
+    x: (p.forehead.x + p.chin.x + (p.earL.x + p.earR.x) / 2) / 3,
+    y: (p.forehead.y + p.chin.y + (p.earL.y + p.earR.y) / 2) / 3,
   };
-  const cx = (Math.min(...lm.map(p => p.x)) + Math.max(...lm.map(p => p.x))) / 2;
-  const cy = (Math.min(...lm.map(p => p.y)) + Math.max(...lm.map(p => p.y))) / 2;
-  const eyeY = (pt(33).y + pt(263).y) / 2;
-  const faceW = Math.max(0.001, Math.hypot(pt(234).x - pt(454).x, pt(234).y - pt(454).y));
-  const faceH = Math.max(0.001, Math.hypot(pt(10).x - pt(152).x, pt(10).y - pt(152).y));
-  const irisL = lm.length > 472 ? avg(468) : { x: (pt(33).x + pt(133).x) / 2, y: (pt(159).y + pt(145).y) / 2 };
-  const irisR = lm.length > 477 ? avg(473) : { x: (pt(263).x + pt(362).x) / 2, y: (pt(386).y + pt(374).y) / 2 };
-  return {
-    cx, cy, faceW,
-    no: (pt(1).x - (pt(234).x + pt(454).x) / 2) / faceW,
-    ny: (pt(1).y - eyeY) / faceH,
-    dy: (pt(263).y - pt(33).y) / faceW,
-    gx: ((irisL.x - pt(33).x) / (pt(133).x - pt(33).x) - (irisR.x - pt(263).x) / (pt(362).x - pt(263).x)) / 2,
-    gy: ((irisL.y - pt(159).y) / (pt(145).y - pt(159).y) + (irisR.y - pt(386).y) / (pt(374).y - pt(386).y)) / 2,
-  };
+  // Yaw: nose offset from the eye line + cheek-distance asymmetry (scale-free,
+  // survives zoom and leans). Pitch: nose drop below the eye line + its share of
+  // face height. Roll: true angle of eye line averaged with ear line.
+  const noseOff = (p.nose.x - (p.eyeOutL.x + p.eyeOutR.x) / 2) / faceW;
+  const dL = dist(p.nose, p.earL), dR = dist(p.nose, p.earR);
+  const no = noseOff * 1.6 + ((dL - dR) / (dL + dR)) * 1.1;
+  const ny = ((p.nose.y - eyeY) / faceH) * 1.4 + ((p.nose.y - eyeY) / Math.max(0.001, p.chin.y - eyeY)) * 0.8;
+  const roll = 0.5 * Math.atan2(p.eyeOutR.y - p.eyeOutL.y, p.eyeOutR.x - p.eyeOutL.x)
+             + 0.5 * Math.atan2(p.earR.y - p.earL.y, p.earR.x - p.earL.x);
+  // Eye aspect ratio: geometric blink cross-check (works even if blendshapes drop).
+  const ear = ((dist(p.lidUpL, p.lidDnL) / Math.max(0.001, dist(p.eyeOutL, p.eyeInL)))
+             + dist(p.lidUpR, p.lidDnR) / Math.max(0.001, dist(p.eyeOutR, p.eyeInR))) / 2;
+  const mo = dist(p.mouthUp, p.mouthDn) / faceH; // geometric mouth opening
+  const f = { cx: center.x, cy: center.y, faceW, no, ny, roll, ear, mo };
+  if (lm.length >= 478 && p.eyeInL.x !== p.eyeOutL.x && p.eyeInR.x !== p.eyeOutR.x) {
+    const irisL = avgIris(468), irisR = avgIris(473);
+    f.gx = ((irisL.x - p.eyeOutL.x) / (p.eyeInL.x - p.eyeOutL.x) - (irisR.x - p.eyeOutR.x) / (p.eyeInR.x - p.eyeOutR.x)) / 2;
+    f.gy = ((irisL.y - p.lidUpL.y) / (p.lidDnL.y - p.lidUpL.y) + (irisR.y - p.lidUpR.y) / (p.lidDnR.y - p.lidUpR.y)) / 2;
+    f.quality = 1;
+  } else {
+    f.quality = 0.5; // gaze channels unavailable this frame: hold previous gaze
+  }
+  return f;
 }
 
+// ---- Stage 2: neutral calibration with stability gate + MAD outlier rejection ----
 let neutral = null;
-const calib = { sum: null, n: 0, skip: 0 };
-function calibrate(f) {
-  if (calib.skip++ < 5) return; // tracker needs a few frames to settle
-  if (!calib.sum) calib.sum = { ...f };
-  else for (const k of Object.keys(f)) calib.sum[k] += f[k];
-  if (++calib.n >= 10) {
-    neutral = Object.fromEntries(Object.keys(calib.sum).map(k => [k, calib.sum[k] / calib.n]));
+const calib = { samples: [], times: [], skip: 0 };
+const CAL_KEYS = ['cx', 'cy', 'no', 'ny', 'roll', 'gx', 'gy', 'ear', 'mo', 'faceW'];
+function trimmedMean(samples) {
+  const out = {};
+  for (const k of CAL_KEYS) {
+    const v = samples.map((s) => s[k]).filter((x) => x !== undefined).sort((a, b) => a - b);
+    if (!v.length) continue;
+    const mid = v[v.length >> 1];
+    const mad = Math.max(0.0005, v.map((x) => Math.abs(x - mid)).sort((a, b) => a - b)[v.length >> 1]);
+    const keep = v.filter((x) => Math.abs(x - mid) <= Math.max(3 * mad, 0.01));
+    out[k] = keep.reduce((a, b) => a + b, 0) / keep.length;
+  }
+  return out;
+}
+function settled() {
+  const s = calib.samples;
+  if (s.length < 12) return false;
+  const a = s[s.length - 1], b = s[Math.max(0, s.length - 12)];
+  return Math.abs(a.cx - b.cx) < 0.012 && Math.abs(a.cy - b.cy) < 0.012 && Math.abs(a.no - b.no) < 0.02;
+}
+function calibrate(f, now) {
+  if (calib.skip++ < 3) return; // tracker warm-up frames are unstable
+  calib.samples.push(f); calib.times.push(now);
+  const span = (now - calib.times[0]) / 1000;
+  // Time-based, not frame-count-based: settles in ~0.8 s on a real camera even if
+  // inference runs slow, and never waits forever on a low-fps feed.
+  if ((calib.samples.length >= 12 && span >= 0.8 && settled()) || span >= 4) {
+    neutral = trimmedMean(calib.samples);
+    calib.samples = []; calib.times = [];
+  }
+}
+// Slow drift absorption: while the face barely moves, the neutral pose creeps
+// toward it so lighting changes / posture shifts never accumulate as offset.
+function driftNeutral(f, dt) {
+  const k = 1 - Math.exp(-dt / 30);
+  for (const c of CAL_KEYS) {
+    if (f[c] === undefined || neutral[c] === undefined) continue;
+    if (Math.abs(f[c] - neutral[c]) < 0.012) neutral[c] += (f[c] - neutral[c]) * k;
   }
 }
 
+// ---- Stage 3: per-frame tracking: median -> neutral -> soft mapping --------------
 let faceSeen = false;
-function track() {
+function track(now) {
   if (!landmarker || video.readyState < 2 || video.currentTime === track.lastTime) return;
   track.lastTime = video.currentTime;
   let res;
   try { res = landmarker.detectForVideo(video, performance.now()); } catch { return; }
-  if (!res.faceLandmarks?.length) { faceSeen = false; return; }
+  const f = res.faceLandmarks?.length ? faceFeatures(res.faceLandmarks[0]) : null;
+  if (!f) {
+    faceSeen = false;
+    // Face gone: glide home to the calibrated pose instead of freezing mid-pose.
+    if (now - track.lastSeen > 500 && !manualActive) for (const k of Object.keys(target)) target[k] = 0;
+    return;
+  }
   faceSeen = true;
+  track.lastSeen = now;
   manualActive = false;
+  track.conf += (f.quality - track.conf) * 0.1;
+  for (const k of CAL_KEYS) if (f[k] !== undefined) f[k] = med3(track.buf[k], f[k]); // spike removal
 
-  const lm = res.faceLandmarks[0];
-  const f = faceFeatures(lm);
-  if (!neutral) calibrate(f);
-  const n = neutral ?? f;
-  const bs = Object.fromEntries(res.faceBlendshapes?.[0]?.categories.map(c => [c.categoryName, c.score]) ?? []);
+  if (!neutral) calibrate(f, now);
+  else if (Math.hypot(f.cx - neutral.cx, f.cy - neutral.cy) > 0.35) { calib.samples = []; calib.times = []; calib.skip = 0; calibrate(f, now); } // jumped: recalibrate
+  else driftNeutral(f, (now - track.lastNow) / 1000);
+  track.lastNow = now;
+  const n = neutral;
+  if (!n) return;
 
-  target.tx = clamp(flip * (f.cx - n.cx) * 3.2, -1, 1);
-  target.ty = clamp((f.cy - n.cy) * 3.2, -1, 1);
-  target.yaw = clamp(flip * (f.no - n.no) * 9, -1, 1);
-  target.pitch = clamp((f.ny - n.ny) * 8, -1, 1);
-  target.roll = clamp(flip * (f.dy - n.dy) * 9, -1, 1);
-  target.gazeX = clamp(flip * (f.gx - n.gx) * 3.5, -1, 1);
-  target.gazeY = clamp((f.gy - n.gy) * 3.5, -1, 1);
-  target.blink = clamp(Math.max(bs.eyeBlinkLeft ?? 0, bs.eyeBlinkRight ?? 0) * 1.2, 0, 1);
-  target.mouth = clamp((bs.jawOpen ?? 0) * 2.2, 0, 1);
-  track.scale = clamp(f.faceW / n.faceW, 0.92, 1.08);
+  const bs = Object.fromEntries(res.faceBlendshapes?.[0]?.categories.map((c) => [c.categoryName, c.score]) ?? []);
+  target.tx = dead(softClamp(flip * (f.cx - n.cx) * 3.4, 1), 0.004);
+  target.ty = dead(softClamp((f.cy - n.cy) * 3.4, 1), 0.004);
+  target.yaw = softClamp(flip * (f.no - n.no) * 7.5, 1);
+  target.pitch = softClamp((f.ny - n.ny) * 6.5, 1);
+  target.roll = softClamp(flip * (f.roll - n.roll) * 2.4, 1);
+  if (f.gx !== undefined && n.gx !== undefined) {
+    target.gazeX = softClamp(flip * (f.gx - n.gx) * 3.5, 1);
+    target.gazeY = softClamp((f.gy - n.gy) * 3.5, 1);
+  }
+  // Blink: blendshape primary, geometric EAR as backup; mouth: jawOpen primary,
+  // lip-gap geometry as backup. Max() keeps whichever reacts first.
+  const blinkBs = clamp(Math.max(bs.eyeBlinkLeft ?? 0, bs.eyeBlinkRight ?? 0) * 1.2, 0, 1);
+  const blinkGeo = n.ear ? clamp((n.ear - f.ear) / (n.ear * 0.5), 0, 1) * 0.9 : 0;
+  target.blink = clamp(Math.max(blinkBs, blinkGeo), 0, 1);
+  const jawBs = clamp((bs.jawOpen ?? 0) * 2.2, 0, 1);
+  const jawGeo = n.mo ? clamp((f.mo - n.mo) / Math.max(0.02, n.mo * 1.6), 0, 1) * 0.85 : 0;
+  target.mouth = clamp(Math.max(jawBs, jawGeo), 0, 1);
+  track.scaleRaw = clamp(f.faceW / n.faceW, 0.9, 1.1);
 }
 track.lastTime = -1;
-track.scale = 1;
+track.lastSeen = -1e9;
+track.lastNow = 0;
+track.conf = 1;
+track.scaleRaw = 1;
+track.scaleSm = 1;
+track.scaleF = new OneEuro(0.5, 0.05);
+track.buf = Object.fromEntries(CAL_KEYS.map((k) => [k, []]));
 
 async function startCamera() {
   if (landmarker) return;
@@ -188,6 +287,12 @@ function drawPart(name, dx = 0, dy = 0, alpha = 1) {
 let lastFrame = performance.now();
 let nextIdleBlink = lastFrame + 2500;
 let idleBlinkUntil = 0;
+// Per-channel One-Euro tuning: head channels average harder at rest, gaze stays quick.
+const filters = {
+  tx: new OneEuro(0.6, 0.055), ty: new OneEuro(0.6, 0.055),
+  yaw: new OneEuro(0.7, 0.07), pitch: new OneEuro(0.7, 0.07), roll: new OneEuro(0.7, 0.07),
+  gazeX: new OneEuro(1.6, 0.22), gazeY: new OneEuro(1.6, 0.22), mouth: new OneEuro(2.0, 0.3),
+};
 function render(now) {
   const dt = clamp((now - lastFrame) / 1000, 0.001, 0.1);
   lastFrame = now;
@@ -200,19 +305,22 @@ function render(now) {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
 
-  track();
+  track(now);
   // Subtle idle blink when no face is detected, so the rig still feels alive.
   if (landmarker && faceSeen) nextIdleBlink = now + 3000 + Math.random() * 3000;
   else if (landmarker && !faceSeen && now > nextIdleBlink) { idleBlinkUntil = now + 130; nextIdleBlink = now + 3000 + Math.random() * 3000; }
   if (!manualActive && now < idleBlinkUntil) target.blink = 1;
 
   const src = manualActive ? manual : target;
+  // Stage 4: One-Euro smoothing per channel (blink keeps its snappy asymmetric follow).
+  const tSec = now / 1000;
   for (const k of Object.keys(controls)) {
-    const tau = k === 'gazeX' || k === 'gazeY' ? 0.05 : k === 'blink' ? (src[k] > controls[k] ? 0.025 : 0.07) : 0.12;
-    controls[k] = follow(controls[k], src[k], tau, dt);
+    if (k === 'blink') controls[k] = follow(controls[k], src[k], src[k] > controls[k] ? 0.025 : 0.07, dt);
+    else controls[k] = filters[k].filter(src[k], tSec);
   }
+  track.scaleSm = track.scaleF.filter(track.scaleRaw, tSec);
   if (manualActive) status('Mode manual (slider)');
-  else if (landmarker && !obs) status(faceSeen ? 'Kamera aktif — lacak kepala, bola mata, kedip, mulut' : 'Wajah tidak terdeteksi');
+  else if (landmarker && !obs) status(faceSeen ? `Kamera aktif — kualitas pelacakan ${Math.round(track.conf * 100)}%` : 'Wajah tidak terdeteksi');
 
   const { tx, ty, yaw, pitch, roll, gazeX, gazeY, blink, mouth } = controls;
   const breathe = Math.sin(now * 0.0022) * 1.4;
@@ -228,7 +336,7 @@ function render(now) {
   ctx.save();
   ctx.translate(pivotX + headX, pivotY + headY);
   ctx.rotate(roll * 0.22);
-  ctx.scale(track.scale * (1 - Math.abs(yaw) * 0.025), track.scale * (1 - Math.abs(pitch) * 0.015));
+  ctx.scale(track.scaleSm * (1 - Math.abs(yaw) * 0.025), track.scaleSm * (1 - Math.abs(pitch) * 0.015));
   ctx.translate(-pivotX, -pivotY);
 
   drawPart('04_badan_dan_aksesoris/pita_pink_besar.png', -px * 0.2, -py * 0.15);
@@ -259,4 +367,5 @@ function render(now) {
   ctx.globalAlpha = 1;
   requestAnimationFrame(render);
 }
+if (params.get('debug') === '1') window.__rig = { target, controls, get neutral() { return neutral; }, get conf() { return track.conf; } };
 requestAnimationFrame(render);
